@@ -1,0 +1,255 @@
+<!DOCTYPE html><html><head><meta charset='utf-8'><title>IPU Usage Export Guide</title><style>body{font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:900px;margin:2em auto;line-height:1.5}
+table{border-collapse:collapse;margin:1em 0}th,td{border:1px solid #bbb;padding:6px 10px;text-align:left;vertical-align:top}
+th{background:#f0f0f0}pre{background:#f5f5f5;border:1px solid #ddd;padding:10px;overflow:auto}
+code{font-family:Menlo,Consolas,monospace;font-size:90%}</style></head><body>
+<h1>IPU Usage Export: Complete Steps (Windows and Mac)</h1>
+<p>From signing in, to running an export in VS Code Copilot, to downloading the ZIP.</p>
+<p>You can see <strong>only your own sub-org's</strong> IPU usage. You sign in with your own IDMC account.</p>
+<hr/>
+<h2>Part A: One-time setup</h2>
+<h3>A1. What you need</h3>
+<table><tbody>
+<tr><th>Item</th><th>Where it comes from</th></tr>
+<tr><td>Region (US or EMEA)</td><td>Your IDMC admin</td></tr>
+<tr><td>Client ID for your sub-org</td><td>Your IDMC admin</td></tr>
+<tr><td>VS Code (recent version)</td><td><a href="https://code.visualstudio.com">https://code.visualstudio.com</a></td></tr>
+<tr><td>GitHub account with Copilot</td><td>Your company (or Copilot Free)</td></tr>
+<tr><td>Python 3 (only for downloading the ZIP)</td><td>Mac: usually already installed. Windows: <a href="https://python.org/downloads">https://python.org/downloads</a> (tick <strong>Add Python to PATH</strong> in the installer)</td></tr>
+<tr><td>The download script</td><td>Included in step A5 of this guide</td></tr>
+</tbody></table>
+<h3>A2. Sign in to GitHub Copilot in VS Code</h3>
+<ol>
+<li>Open VS Code.</li>
+<li>Open the Chat panel:</li>
+<ul>
+<li>Windows: <code>Ctrl + Alt + I</code></li>
+<li>Mac: <code>Ctrl + Cmd + I</code></li>
+</ul>
+<li>Click <strong>Sign in</strong> and sign in with GitHub in the browser. Then go back to VS Code.</li>
+</ol>
+<h3>A3. Add the IPU Management MCP server</h3>
+<ol>
+<li>Open the Command Palette:</li>
+<ul>
+<li>Windows: <code>Ctrl + Shift + P</code></li>
+<li>Mac: <code>Cmd + Shift + P</code></li>
+</ul>
+<li>Run <strong>MCP: Open User Configuration</strong>. This opens <code>mcp.json</code>.</li>
+<li>Paste the block for your region and replace <code>&lt;CLIENT_ID&gt;</code>.<br/>For EMEA, change <code>dm-us</code> to <code>dm-em</code> in the URL.</li>
+</ol>
+<pre data-language="jsonc"><code>{
+  &quot;servers&quot;: {
+    &quot;ipu-management&quot;: {
+      &quot;type&quot;: &quot;http&quot;,
+      &quot;url&quot;: &quot;https://mcp.dm-us.informaticacloud.com/mcp-servers/public/ipumanagement&quot;,
+      &quot;oauth&quot;: {
+        &quot;dynamicRegistration&quot;: false,
+        &quot;clientId&quot;: &quot;&lt;CLIENT_ID&gt;&quot;
+      }
+    }
+  }
+}</code></pre>
+<ol start="4">
+<li>Save (<code>Ctrl + S</code> or <code>Cmd + S</code>).</li>
+</ol>
+<h3>A4. Start the server and sign in to IDMC</h3>
+<ol>
+<li>Command Palette → <strong>MCP: List Servers</strong> → <strong>ipu-management</strong> → <strong>Start</strong>.</li>
+<li>A pop-up asks to authenticate. Click <strong>Allow</strong>. If asked to open a website, click <strong>Open</strong>.</li>
+<li>In the browser, sign in with <strong>your sub-org IDMC account</strong>.</li>
+<li>Go back to VS Code. To check it worked:<br/><strong>View → Output</strong>, choose <strong>MCP: ipu-management</strong> in the dropdown.<br/>You should see <strong>"Discovered 5 tools"</strong>.</li>
+</ol>
+<h3>A5. Create the download script</h3>
+<p>You do this once. It creates a file called <code>download_ipu_export.py</code> in your <strong>Downloads</strong> folder.</p>
+<p><strong>1. Copy the script.</strong> Select everything in the box below and copy it (<code>Ctrl + C</code> on Windows, <code>Cmd + C</code> on Mac).</p>
+<pre data-language="python"><code>#!/usr/bin/env python3
+&quot;&quot;&quot;Download a finished IDMC IPU metering export, unzip it and show the IPU totals.
+
+Works on Windows and Mac. Needs Python 3 only (no extra packages).
+Usage:  python download_ipu_export.py &lt;jobId&gt; [us|emea]
+Asks for your IDMC username and password. The password is not shown or saved.
+Uses an IDMC username/password login, so it does not work for SSO-only accounts.
+&quot;&quot;&quot;
+import collections, csv, getpass, json, os, sys, urllib.error, urllib.request, zipfile
+
+if len(sys.argv) &lt; 2:
+    sys.exit(&quot;Usage: python download_ipu_export.py &lt;jobId&gt; [us|emea]&quot;)
+job_id = sys.argv[1].strip()
+region = (sys.argv[2] if len(sys.argv) &gt; 2 else &quot;us&quot;).lower()
+hosts = {&quot;us&quot;: &quot;https://dm-us.informaticacloud.com&quot;, &quot;emea&quot;: &quot;https://dm-em.informaticacloud.com&quot;}
+if region not in hosts:
+    sys.exit(&quot;Region must be us or emea&quot;)
+login_host = hosts[region]
+
+user = input(&quot;IDMC username: &quot;).strip()
+password = getpass.getpass(&quot;IDMC password: &quot;)
+
+def call(url, data=None, headers=None, method=None):
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    return urllib.request.urlopen(req, timeout=120)
+
+try:
+    login = json.load(call(login_host + &quot;/saas/public/core/v3/login&quot;,
+                           data=json.dumps({&quot;username&quot;: user, &quot;password&quot;: password}).encode(),
+                           headers={&quot;Content-Type&quot;: &quot;application/json&quot;, &quot;Accept&quot;: &quot;application/json&quot;}))
+except urllib.error.HTTPError as e:
+    sys.exit(f&quot;Login failed (HTTP {e.code}). Check the username, password and region.&quot;)
+finally:
+    password = None
+
+session_id = login.get(&quot;userInfo&quot;, {}).get(&quot;sessionId&quot;)
+base_url = (login.get(&quot;products&quot;) or [{}])[0].get(&quot;baseApiUrl&quot;)
+if not session_id or not base_url:
+    sys.exit(&quot;Login failed. Check the username, password and region.&quot;)
+
+downloads = os.path.join(os.path.expanduser(&quot;~&quot;), &quot;Downloads&quot;)
+zip_path = os.path.join(downloads, f&quot;ipu_export_{job_id}.zip&quot;)
+try:
+    with call(f&quot;{base_url}/public/core/v3/license/metering/ExportMeteringData/{job_id}/download&quot;,
+              headers={&quot;INFA-SESSION-ID&quot;: session_id}) as r, open(zip_path, &quot;wb&quot;) as f:
+        f.write(r.read())
+except urllib.error.HTTPError as e:
+    sys.exit(f&quot;Download failed (HTTP {e.code}): {e.read()[:300].decode(errors=&#x27;replace&#x27;)}&quot;)
+finally:
+    try:
+        call(login_host + &quot;/saas/public/core/v3/logout&quot;, data=b&quot;&quot;,
+             headers={&quot;INFA-SESSION-ID&quot;: session_id}, method=&quot;POST&quot;)
+    except Exception:
+        pass
+
+out_dir = os.path.join(downloads, f&quot;ipu_export_{job_id}&quot;)
+with zipfile.ZipFile(zip_path) as z:
+    z.extractall(out_dir)
+print(f&quot;Saved:    {zip_path}&quot;)
+print(f&quot;Unzipped: {out_dir}&quot;)
+
+by_meter, orgs, total = collections.defaultdict(float), set(), 0.0
+for name in os.listdir(out_dir):
+    if name.lower().endswith(&quot;.csv&quot;):
+        with open(os.path.join(out_dir, name), newline=&quot;&quot;, encoding=&quot;utf-8-sig&quot;) as f:
+            for row in csv.DictReader(f):
+                ipu = float(row.get(&quot;IPU&quot;) or 0)
+                by_meter[row.get(&quot;MeterName&quot;, &quot;?&quot;)] += ipu
+                orgs.add(f&#x27;{row.get(&quot;OrgName&quot;, &quot;?&quot;)} ({row.get(&quot;OrgId&quot;, &quot;?&quot;)})&#x27;)
+                total += ipu
+if by_meter:
+    print(&quot;\nOrgs in file: &quot; + &quot;, &quot;.join(sorted(orgs)))
+    print(f&quot;\n{&#x27;Meter&#x27;:38s}IPUs&quot;)
+    for meter, ipu in sorted(by_meter.items(), key=lambda x: -x[1]):
+        if ipu:
+            print(f&quot;{meter:38s}{ipu:.4f}&quot;)
+    print(f&quot;{&#x27;TOTAL&#x27;:38s}{total:.4f}&quot;)</code></pre>
+<p><strong>2. Save it as a file using VS Code.</strong></p>
+<ol>
+<li>In VS Code: <strong>File → New Text File</strong>.</li>
+<li>Paste the script (<code>Ctrl + V</code> or <code>Cmd + V</code>).</li>
+<li><strong>File → Save As...</strong></li>
+<ul>
+<li>Folder: <strong>Downloads</strong></li>
+<li>File name: <code>download_ipu_export.py</code> (exactly this, ending in <code>.py</code>, not <code>.txt</code>)</li>
+</ul>
+<li>Click <strong>Save</strong>.</li>
+</ol>
+<p><strong>3. Check Python is installed.</strong></p>
+<ul>
+<li><strong>Windows:</strong> press the <code>Windows</code> key, type <code>cmd</code>, press Enter, then type:</li>
+<pre data-language="text"><code>python --version</code></pre>
+</ul>
+<p>If you don't see <code>Python 3.x</code>, install Python from <a href="https://python.org/downloads.">https://python.org/downloads.</a> In the installer, tick <strong>Add Python to PATH</strong>. Then close and reopen cmd. If <code>python</code> still isn't found, try <code>py --version</code> and use <code>py</code> instead of <code>python</code> in step B4.</p>
+<ul>
+<li><strong>Mac:</strong> press <code>Cmd + Space</code>, type <code>Terminal</code>, press Enter, then type:</li>
+<pre data-language="text"><code>python3 --version</code></pre>
+</ul>
+<p>If a pop-up offers to install developer tools, click <strong>Install</strong> and wait for it to finish.</p>
+<p><strong>4. Check the file is in place.</strong></p>
+<ul>
+<li><strong>Windows</strong> (in cmd):</li>
+<pre data-language="text"><code>dir %USERPROFILE%\Downloads\download_ipu_export.py</code></pre>
+<li><strong>Mac</strong> (in Terminal):</li>
+<pre data-language="text"><code>ls ~/Downloads/download_ipu_export.py</code></pre>
+</ul>
+<p>If it says <em>File Not Found</em> or <em>No such file</em>, repeat step 2 and check the file name.</p>
+<hr/>
+<h2>Part B: Each time you want IPU usage</h2>
+<p><strong>Overview:</strong></p>
+<table><tbody>
+<tr><th>Step</th><th>Where</th><th>What happens</th></tr>
+<tr><td>B1–B3</td><td>VS Code Copilot chat</td><td>Start the export and wait for <strong>SUCCESS</strong>. Note the job ID.</td></tr>
+<tr><td>B4–B5</td><td>Terminal (Mac) or cmd (Windows)</td><td>The script downloads the ZIP, unzips it in <strong>Downloads</strong> and prints the totals.</td></tr>
+<tr><td>B6</td><td>VS Code Copilot chat</td><td>Open the unzipped folder in VS Code and ask Copilot to analyse it.</td></tr>
+</tbody></table>
+<h3>B1. Open the right kind of chat</h3>
+<ol>
+<li>Open the Chat panel and click <strong>+</strong> (new chat).</li>
+<li>Check the settings at the bottom of the chat box:</li>
+<ul>
+<li>Session type: <strong>Local</strong>. Not <em>Copilot CLI</em> or <em>Background</em>: those can't use the IDMC connection.</li>
+<li>Mode: <strong>Agent</strong></li>
+</ul>
+<li>Click the <strong>tools icon</strong> (wrench). <strong>ipu-management</strong> should show <strong>5 tools</strong>, ticked.</li>
+</ol>
+<h3>B2. Start the export</h3>
+<p>Type, changing the dates as needed:</p>
+<pre data-language="text"><code>Use the ipu-management tools: run request_metering_summary_export for 2026-11-01 to 2026-11-30 and tell me the job ID.</code></pre>
+<p>Click <strong>Allow</strong> when Copilot asks to run the tool. <strong>Write down the job ID.</strong></p>
+<p>Other export types you can ask for:</p>
+<table><tbody>
+<tr><th>Ask for</th><th>Tool</th><th>Max range</th></tr>
+<tr><td>Totals per org</td><td><code>request_metering_summary_export</code></td><td>180 days</td></tr>
+<tr><td>By project/folder</td><td><code>request_project_metering_export</code></td><td>30 days</td></tr>
+<tr><td>By asset (mapping, taskflow...)</td><td><code>request_asset_metering_export</code></td><td>30 days</td></tr>
+<tr><td>By job run</td><td><code>request_job_metering_export</code></td><td>180 days</td></tr>
+</tbody></table>
+<h3>B3. Wait until it finishes</h3>
+<pre data-language="text"><code>Check the status of job &lt;JOB ID&gt; with get_metering_export_job_status. Check every minute until it is SUCCESS.</code></pre>
+<p>The status goes CREATED → IN_PROGRESS → <strong>SUCCESS</strong> (or PARTIAL_SUCCESS). This usually takes a few minutes.</p>
+<h3>B4. Download the ZIP</h3>
+<p>Copilot can't download the file, so use the script.</p>
+<p><strong>Mac</strong> (Terminal: <code>Cmd + Space</code>, type <em>Terminal</em>, press Enter):</p>
+<pre data-language="text"><code>cd ~/Downloads
+python3 download_ipu_export.py &lt;JOB ID&gt; us</code></pre>
+<p><strong>Windows</strong> (Command Prompt: <code>Windows</code> key, type <em>cmd</em>, press Enter):</p>
+<pre data-language="text"><code>cd %USERPROFILE%\Downloads
+python download_ipu_export.py &lt;JOB ID&gt; us</code></pre>
+<p>Use <code>emea</code> instead of <code>us</code> if your sub-org is in EMEA.<br/>Enter your IDMC username and password when asked. The password stays hidden while you type.</p>
+<h3>B5. Result</h3>
+<p>The script:</p>
+<ul>
+<li>saves <code>ipu_export_&lt;JOB ID&gt;.zip</code> in <strong>Downloads</strong></li>
+<li>unzips it to the <code>ipu_export_&lt;JOB ID&gt;</code> folder (one CSV per org, one row per meter per day)</li>
+<li>prints the IPU total per meter and the overall total</li>
+</ul>
+<p>You can open the CSV in Excel, or ask Copilot to analyse it (step B6).</p>
+<h3>B6. Analyse the data with Copilot</h3>
+<p>Copilot reads the <strong>unzipped CSV</strong>, not the ZIP. It can only see files in the folder open in VS Code.</p>
+<ol>
+<li>In VS Code: <strong>File → Open Folder...</strong> and choose the <code>ipu_export_&lt;JOB ID&gt;</code> folder inside <strong>Downloads</strong>.<br/>If VS Code asks <em>"Do you trust the authors of the files in this folder?"</em>, click <strong>Yes</strong>.</li>
+<li>Open the Chat panel: new chat, <strong>Local</strong>, <strong>Agent</strong>.</li>
+<li>Ask, for example:</li>
+<pre data-language="text"><code>Read the CSV in this folder. It has one row per meter per day, and the IPU column is IPU consumption. Give me total IPUs per meter for the month, the top 3 meters, and the daily trend.</code></pre>
+</ol>
+<p>Other questions you can ask:</p>
+<ul>
+<li>"Which days had the highest IPU usage, and which meters caused it?"</li>
+<li>"Compare the first half of the month with the second half."</li>
+<li>"Create a summary table I can paste into an email."</li>
+</ul>
+<ol start="4">
+<li>Copilot may ask to run a command or script to read the file. Click <strong>Allow</strong>.</li>
+</ol>
+<p>Check Copilot's totals against the TOTAL the script printed in step B5. They should match.</p>
+<hr/>
+<h2>Troubleshooting</h2>
+<table><tbody>
+<tr><th>Problem</th><th>Fix</th></tr>
+<tr><td>Browser shows a <code>redirect_uri</code> error</td><td>Admin: the IDMC client needs the redirect URI <code><a href="http://127.0.0.1:33418/">http://127.0.0.1:33418/</a></code> (with the <code>/</code> at the end).</td></tr>
+<tr><td>Only 1 tool discovered</td><td>Admin: the client needs both <strong>Read</strong> and <strong>Execute</strong> scopes, and all 5 IPU tools ticked. Then sign out (Accounts icon, bottom left) and sign in again.</td></tr>
+<tr><td>"Failed to fetch authorization server metadata"</td><td>You're in a <em>Copilot CLI</em> or <em>Background</em> chat. Start a new chat and choose <strong>Local</strong>.</td></tr>
+<tr><td>Chat doesn't show ipu-management tools</td><td>Check you're in <strong>Local</strong> + <strong>Agent</strong>. Restart the server: <strong>MCP: List Servers</strong> → <strong>Restart</strong>.</td></tr>
+<tr><td>Script says "Login failed"</td><td>Wrong username/password or region. SSO-only accounts can't use this script yet.</td></tr>
+<tr><td>Script says "Download failed (HTTP 4xx)"</td><td>Check the job ID and that the job is SUCCESS. Exports can only be downloaded by the same sub-org.</td></tr>
+<tr><td><code>python</code> not found (Windows)</td><td>Reinstall Python and tick <strong>Add Python to PATH</strong>. Or try <code>py</code> instead of <code>python</code>.</td></tr>
+<tr><td>Copilot says it can't find or read the file</td><td>Open the <code>ipu_export_&lt;JOB ID&gt;</code> folder with <strong>File → Open Folder</strong> (not the ZIP), and click <strong>Yes</strong> to trust it.</td></tr>
+<tr><td>Copilot's total doesn't match the script's TOTAL</td><td>Ask Copilot: "Recalculate by summing the IPU column of every row in the CSV." Trust the script's TOTAL.</td></tr>
+</tbody></table>
+</body></html>

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local / machine-specific
+.claude/settings.local.json
+.DS_Store
+
+# Data exports and generated emails (may contain org usage data)
+ipu_export_*/
+ipu_export_*.zip
+*.eml
+
+# Daily status email / job reporting: kept locally, not part of this IPU repo
+daily_status_email.py
+daily_job_report.py
+idmc_jobs_mcp.py
+feeds.json
+SAMPLE-daily-status-email.html
+automation/
